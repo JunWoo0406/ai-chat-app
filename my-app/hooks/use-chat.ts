@@ -7,6 +7,7 @@ import type {
   McpServerConfig,
   McpTool,
 } from "@/lib/types";
+import { supabase } from "@/lib/supabase";
 
 interface McpServerWithTools {
   config: McpServerConfig;
@@ -46,26 +47,45 @@ function isTypedEvent(data: unknown): data is SseEvent {
   return typeof data === "object" && data !== null && "type" in data;
 }
 
-function storageKey(sessionId: string) {
-  return `chat-messages-${sessionId}`;
+interface MessageRow {
+  id: string;
+  session_id: string;
+  role: "user" | "model";
+  content: string;
+  parts: MessagePart[] | null;
+  created_at: number;
 }
 
-function loadMessages(sessionId: string): ChatMessage[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const raw = localStorage.getItem(storageKey(sessionId));
-    return raw ? (JSON.parse(raw) as ChatMessage[]) : [];
-  } catch {
-    return [];
-  }
+function toMessage(row: MessageRow): ChatMessage {
+  return {
+    id: row.id,
+    role: row.role,
+    content: row.content,
+    parts: row.parts ?? undefined,
+    createdAt: row.created_at,
+  };
 }
 
-function saveMessages(sessionId: string, messages: ChatMessage[]) {
-  try {
-    localStorage.setItem(storageKey(sessionId), JSON.stringify(messages));
-  } catch {
-    // 저장 실패 시 무시
-  }
+async function loadMessages(sessionId: string): Promise<ChatMessage[]> {
+  const { data, error } = await supabase
+    .from("chat_messages")
+    .select("*")
+    .eq("session_id", sessionId)
+    .order("created_at", { ascending: true });
+
+  if (error || !data) return [];
+  return data.map(toMessage);
+}
+
+async function upsertMessageToDb(sessionId: string, msg: ChatMessage) {
+  await supabase.from("chat_messages").upsert({
+    id: msg.id,
+    session_id: sessionId,
+    role: msg.role,
+    content: msg.content,
+    parts: msg.parts ?? null,
+    created_at: msg.createdAt,
+  });
 }
 
 export function useChat(
@@ -84,7 +104,7 @@ export function useChat(
     setIsLoading(false);
     sessionIdRef.current = sessionId;
     if (sessionId) {
-      setMessages(loadMessages(sessionId));
+      loadMessages(sessionId).then(setMessages);
     }
   }, [sessionId]);
 
@@ -107,7 +127,7 @@ export function useChat(
 
       const updatedMessages = [...messages, userMessage];
       setMessages(updatedMessages);
-      saveMessages(sessionId, updatedMessages);
+      await upsertMessageToDb(sessionId, userMessage);
 
       if (isFirstMessage && onTitleUpdate) {
         onTitleUpdate(text.trim().slice(0, 30));
@@ -238,20 +258,16 @@ export function useChat(
           }
         }
 
-        setMessages((prev) => {
-          const final = prev.map((m) =>
-            m.id === assistantId
-              ? {
-                  ...m,
-                  content: accumulatedContent,
-                  parts:
-                    accumulatedParts.length > 0 ? accumulatedParts : undefined,
-                }
-              : m
-          );
-          saveMessages(sessionIdRef.current, final);
-          return final;
-        });
+        const finalMsg: ChatMessage = {
+          ...assistantMessage,
+          content: accumulatedContent,
+          parts: accumulatedParts.length > 0 ? accumulatedParts : undefined,
+        };
+
+        setMessages((prev) =>
+          prev.map((m) => (m.id === assistantId ? finalMsg : m))
+        );
+        await upsertMessageToDb(sessionIdRef.current, finalMsg);
         onTouch?.();
       } catch (err) {
         if (err instanceof Error && err.name === "AbortError") {
@@ -261,7 +277,8 @@ export function useChat(
                 ? { ...m, content: m.content || "(응답이 중단되었습니다.)" }
                 : m
             );
-            saveMessages(sessionIdRef.current, aborted);
+            const target = aborted.find((m) => m.id === assistantId);
+            if (target) upsertMessageToDb(sessionIdRef.current, target);
             return aborted;
           });
         } else {
@@ -270,7 +287,8 @@ export function useChat(
             const errored = prev.map((m) =>
               m.id === assistantId ? { ...m, content: `오류: ${errMsg}` } : m
             );
-            saveMessages(sessionIdRef.current, errored);
+            const target = errored.find((m) => m.id === assistantId);
+            if (target) upsertMessageToDb(sessionIdRef.current, target);
             return errored;
           });
         }
@@ -282,11 +300,14 @@ export function useChat(
     [messages, isLoading, sessionId, onTitleUpdate, onTouch]
   );
 
-  const clearMessages = useCallback(() => {
+  const clearMessages = useCallback(async () => {
     abortControllerRef.current?.abort();
     setMessages([]);
-    saveMessages(sessionId, []);
     setIsLoading(false);
+    await supabase
+      .from("chat_messages")
+      .delete()
+      .eq("session_id", sessionId);
   }, [sessionId]);
 
   const stopGeneration = useCallback(() => {

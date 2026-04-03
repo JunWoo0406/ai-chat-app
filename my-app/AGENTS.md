@@ -2,9 +2,9 @@
 
 ## Project Context & Operations
 
-**Goal:** AI 채팅 앱 (MCP Host & Client). Next.js App Router 단일 프레임워크로 FE/BE 통합. Gemini API 기반 LLM 스트리밍, MCP 서버 연동, localStorage 기반 세션 관리(MVP).
+**Goal:** AI 채팅 앱 (MCP Host & Client). Next.js App Router 단일 프레임워크로 FE/BE 통합. Gemini API 기반 LLM 스트리밍, MCP 서버 연동, Supabase(PostgreSQL) 기반 데이터 영속화.
 
-**Tech Stack:** Next.js 16 (App Router) / React 19 / TypeScript 5 / Tailwind CSS v4 / shadcn/ui / Lucide / Gemini API
+**Tech Stack:** Next.js 16 (App Router) / React 19 / TypeScript 5 / Tailwind CSS v4 / shadcn/ui / Lucide / Gemini API / Supabase (supabase-js)
 
 **Operational Commands:**
 - `pnpm dev` — 개발 서버 실행 (localhost:3000)
@@ -17,6 +17,8 @@
 **Environment Variables (`.env.local`):**
 - `GEMINI_API_KEY` — Gemini API 인증 키 (필수)
 - `LLM_MODEL` — 사용할 모델명 (선택, 기본값 설정 권장)
+- `NEXT_PUBLIC_SUPABASE_URL` — Supabase 프로젝트 API URL (필수)
+- `NEXT_PUBLIC_SUPABASE_ANON_KEY` — Supabase 공개 anon 키 (필수)
 
 ---
 
@@ -34,13 +36,14 @@
 - 단일 책임 원칙(SRP)을 준수하고 공용 유틸/훅/컴포넌트로 분리한다.
 - 스트리밍 응답은 SSE(Server-Sent Events) 방식으로 구현하고 AbortController로 취소를 지원한다.
 - 에러는 통일된 에러 코드/메시지 형식으로 변환해 클라이언트에 전달한다.
-- localStorage 사용 시 민감 정보(API 키 등) 저장 여부를 경고 배너로 안내한다.
+- Supabase 테이블 스키마 변경 시 `apply_migration` MCP 도구를 사용한다.
+- DB 컬럼은 `snake_case`, TypeScript 인터페이스는 `camelCase`를 유지하고 변환 헬퍼를 사용한다.
 
 **Don'ts:**
 - 클라이언트 컴포넌트에서 Gemini/MCP API를 직접 호출하지 않는다.
 - `any` 타입 사용을 지양한다. 불가피할 경우 주석으로 사유를 명시한다.
 - 전역 상태 관리 라이브러리(Zustand, Redux 등)를 MVP 단계에서 도입하지 않는다.
-- 서버 DB/ORM을 MVP 단계에서 도입하지 않는다.
+- Supabase 이외의 서버 DB/ORM을 도입하지 않는다.
 - 환경 변수를 하드코딩하지 않는다.
 
 ---

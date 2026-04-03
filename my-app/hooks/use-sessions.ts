@@ -2,33 +2,21 @@
 
 import { useState, useEffect, useCallback } from "react";
 import type { ChatSession } from "@/lib/types";
+import { supabase } from "@/lib/supabase";
 
-const SESSIONS_KEY = "chat-sessions";
-
-function loadSessions(): ChatSession[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const raw = localStorage.getItem(SESSIONS_KEY);
-    return raw ? (JSON.parse(raw) as ChatSession[]) : [];
-  } catch {
-    return [];
-  }
+interface SessionRow {
+  id: string;
+  title: string;
+  created_at: number;
+  updated_at: number;
 }
 
-function saveSessions(sessions: ChatSession[]) {
-  try {
-    localStorage.setItem(SESSIONS_KEY, JSON.stringify(sessions));
-  } catch {
-    // 저장 실패 시 무시
-  }
-}
-
-function makeSession(): ChatSession {
+function toSession(row: SessionRow): ChatSession {
   return {
-    id: crypto.randomUUID(),
-    title: "새 대화",
-    createdAt: Date.now(),
-    updatedAt: Date.now(),
+    id: row.id,
+    title: row.title,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
   };
 }
 
@@ -37,27 +25,51 @@ export function useSessions() {
   const [activeSessionId, setActiveSessionId] = useState<string>("");
 
   useEffect(() => {
-    const stored = loadSessions();
-    if (stored.length > 0) {
-      const sorted = [...stored].sort((a, b) => b.updatedAt - a.updatedAt);
-      setSessions(sorted);
-      setActiveSessionId(sorted[0].id);
-    } else {
-      const initial = makeSession();
-      setSessions([initial]);
-      saveSessions([initial]);
-      setActiveSessionId(initial.id);
+    async function load() {
+      const { data, error } = await supabase
+        .from("chat_sessions")
+        .select("*")
+        .order("updated_at", { ascending: false });
+
+      if (error || !data || data.length === 0) {
+        const now = Date.now();
+        const id = crypto.randomUUID();
+        const { data: inserted } = await supabase
+          .from("chat_sessions")
+          .insert({ id, title: "새 대화", created_at: now, updated_at: now })
+          .select()
+          .single();
+
+        if (inserted) {
+          const session = toSession(inserted);
+          setSessions([session]);
+          setActiveSessionId(session.id);
+        }
+        return;
+      }
+
+      const mapped = data.map(toSession);
+      setSessions(mapped);
+      setActiveSessionId(mapped[0].id);
     }
+
+    load();
   }, []);
 
-  const createSession = useCallback(() => {
-    const session = makeSession();
-    setSessions((prev) => {
-      const next = [session, ...prev];
-      saveSessions(next);
-      return next;
-    });
-    setActiveSessionId(session.id);
+  const createSession = useCallback(async () => {
+    const now = Date.now();
+    const id = crypto.randomUUID();
+    const { data } = await supabase
+      .from("chat_sessions")
+      .insert({ id, title: "새 대화", created_at: now, updated_at: now })
+      .select()
+      .single();
+
+    if (data) {
+      const session = toSession(data);
+      setSessions((prev) => [session, ...prev]);
+      setActiveSessionId(session.id);
+    }
   }, []);
 
   const selectSession = useCallback((id: string) => {
@@ -65,24 +77,35 @@ export function useSessions() {
   }, []);
 
   const deleteSession = useCallback(
-    (id: string) => {
-      try {
-        localStorage.removeItem(`chat-messages-${id}`);
-      } catch {
-        // 무시
-      }
+    async (id: string) => {
+      await supabase.from("chat_sessions").delete().eq("id", id);
+
       setSessions((prev) => {
         const next = prev.filter((s) => s.id !== id);
-        saveSessions(next);
 
         if (id === activeSessionId) {
           if (next.length > 0) {
             setActiveSessionId(next[0].id);
           } else {
-            const fresh = makeSession();
-            saveSessions([fresh]);
-            setSessions([fresh]);
-            setActiveSessionId(fresh.id);
+            const now = Date.now();
+            const freshId = crypto.randomUUID();
+            supabase
+              .from("chat_sessions")
+              .insert({
+                id: freshId,
+                title: "새 대화",
+                created_at: now,
+                updated_at: now,
+              })
+              .select()
+              .single()
+              .then(({ data }) => {
+                if (data) {
+                  const session = toSession(data);
+                  setSessions([session]);
+                  setActiveSessionId(session.id);
+                }
+              });
           }
         }
 
@@ -92,24 +115,34 @@ export function useSessions() {
     [activeSessionId]
   );
 
-  const updateSessionTitle = useCallback((id: string, title: string) => {
+  const updateSessionTitle = useCallback(async (id: string, title: string) => {
+    const now = Date.now();
+    await supabase
+      .from("chat_sessions")
+      .update({ title, updated_at: now })
+      .eq("id", id);
+
     setSessions((prev) => {
       const next = prev.map((s) =>
-        s.id === id ? { ...s, title, updatedAt: Date.now() } : s
+        s.id === id ? { ...s, title, updatedAt: now } : s
       );
       next.sort((a, b) => b.updatedAt - a.updatedAt);
-      saveSessions(next);
       return next;
     });
   }, []);
 
-  const touchSession = useCallback((id: string) => {
+  const touchSession = useCallback(async (id: string) => {
+    const now = Date.now();
+    await supabase
+      .from("chat_sessions")
+      .update({ updated_at: now })
+      .eq("id", id);
+
     setSessions((prev) => {
       const next = prev.map((s) =>
-        s.id === id ? { ...s, updatedAt: Date.now() } : s
+        s.id === id ? { ...s, updatedAt: now } : s
       );
       next.sort((a, b) => b.updatedAt - a.updatedAt);
-      saveSessions(next);
       return next;
     });
   }, []);

@@ -11,10 +11,12 @@ import {
 } from "react";
 import type {
   McpServerConfig,
+  McpTransportType,
   McpConnectionStatus,
   McpCapabilities,
   McpProbeResult,
 } from "@/lib/types";
+import { supabase } from "@/lib/supabase";
 
 // ---------- Types ----------
 
@@ -58,10 +60,35 @@ function saveCache(map: ConnectionMap) {
   }
 }
 
-function loadServersFromStorage(): McpServerConfig[] {
+async function loadServersFromDb(): Promise<McpServerConfig[]> {
   try {
-    const raw = localStorage.getItem("mcp-servers");
-    return raw ? (JSON.parse(raw) as McpServerConfig[]) : [];
+    const { data } = await supabase
+      .from("mcp_servers")
+      .select("*")
+      .order("created_at", { ascending: true });
+
+    if (!data) return [];
+    return data.map(
+      (row: {
+        id: string;
+        name: string;
+        transport_type: McpTransportType;
+        http_config: McpServerConfig["httpConfig"] | null;
+        stdio_config: McpServerConfig["stdioConfig"] | null;
+        enabled: boolean;
+        created_at: number;
+        updated_at: number;
+      }) => ({
+        id: row.id,
+        name: row.name,
+        transportType: row.transport_type,
+        httpConfig: row.http_config ?? undefined,
+        stdioConfig: row.stdio_config ?? undefined,
+        enabled: row.enabled,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+      })
+    );
   } catch {
     return [];
   }
@@ -90,20 +117,22 @@ export function McpConnectionProvider({ children }: { children: ReactNode }) {
       setConnectionMap(cached);
     }
 
-    // 캐시된 서버 중 stale한 항목 자동 재연결
-    const servers = loadServersFromStorage();
-    const enabledServers = servers.filter((s) => s.enabled);
-    const staleServers = enabledServers.filter((s) => {
-      const state = cached[s.id];
-      if (!state || state.status === "idle" || state.status === "error")
-        return true;
-      if (state.probedAt && Date.now() - state.probedAt > STALE_MS) return true;
-      return false;
-    });
+    // Supabase에서 서버 목록 로드 후 stale 항목 자동 재연결
+    loadServersFromDb().then((servers) => {
+      const enabledServers = servers.filter((s) => s.enabled);
+      const staleServers = enabledServers.filter((s) => {
+        const state = cached[s.id];
+        if (!state || state.status === "idle" || state.status === "error")
+          return true;
+        if (state.probedAt && Date.now() - state.probedAt > STALE_MS)
+          return true;
+        return false;
+      });
 
-    if (staleServers.length > 0) {
-      Promise.allSettled(staleServers.map((s) => probeInternal(s)));
-    }
+      if (staleServers.length > 0) {
+        Promise.allSettled(staleServers.map((s) => probeInternal(s)));
+      }
+    });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // state → sessionStorage (변경 시)
