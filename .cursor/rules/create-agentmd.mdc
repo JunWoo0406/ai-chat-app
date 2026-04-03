@@ -1,0 +1,32 @@
+---
+description: /create-agentmd 명령 실행 시 AGENTS.md와 CLAUDE.md를 항상 쌍으로 생성한다
+alwaysApply: false
+---
+
+# create-agentmd Command Convention
+
+`/create-agentmd` 명령을 실행할 때 아래 규칙을 반드시 따른다.
+
+## CLAUDE.md 쌍 생성 규칙
+
+AGENTS.md를 생성하거나 덮어쓸 때, **동일 디렉토리에 CLAUDE.md를 항상 함께 생성**한다.
+
+CLAUDE.md 내용은 고정값이다:
+
+```
+@AGENTS.md
+```
+
+## 적용 범위
+
+AGENTS.md가 생성되는 모든 경로에 동일하게 적용한다.
+
+예시:
+- `./AGENTS.md` 생성 → `./CLAUDE.md` 생성 (`@AGENTS.md` 내용)
+- `./my-app/AGENTS.md` 생성 → `./my-app/CLAUDE.md` 생성 (`@AGENTS.md` 내용)
+- `./my-app/app/AGENTS.md` 생성 → `./my-app/app/CLAUDE.md` 생성 (`@AGENTS.md` 내용)
+- `./my-app/components/AGENTS.md` 생성 → `./my-app/components/CLAUDE.md` 생성 (`@AGENTS.md` 내용)
+
+## 이유
+
+CLAUDE.md의 `@AGENTS.md` 참조는 Claude AI가 해당 디렉토리의 AGENTS.md 컨텍스트를 자동으로 로드하도록 연결한다. AGENTS.md 단독 생성은 Claude 환경에서 컨텍스트 누락을 유발하므로 항상 쌍으로 관리한다.
